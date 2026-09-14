@@ -971,7 +971,9 @@ function renderCardSummary(){
         <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:10px;padding:8px 10px;background:#fff;border-radius:8px;border:1px solid var(--border);">
           <span style="color:var(--muted);">登録済み</span>
           <span style="font-weight:600;">${payDateVal} に ${fmt(payAmtVal)}</span>
-        </div>`:''}
+        </div>
+        ${payDateVal<=todayStr()?`<button onclick="manualExecutePayment(${card.id})" style="width:100%;padding:10px;background:var(--green);color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;margin-bottom:8px;">今すぐ引落を実行する</button>`:''}
+        `:''}
         <div style="display:flex;gap:8px;">
           <button onclick="savePayDate(${card.id})" style="flex:1;padding:10px;background:#1a1a1a;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;">登録する</button>
           ${payDateVal?`<button onclick="clearPayDate(${card.id})" style="padding:10px 14px;background:#fff;color:var(--red);border:1px solid var(--border);border-radius:8px;font-size:13px;cursor:pointer;">取消</button>`:''}
@@ -1003,16 +1005,53 @@ function savePayDate(cardId){
   const amtVal=document.getElementById(`payamt-input-${cardId}`).value;
   if(!dateVal){alert('引落予定日を入力してください');return;}
   if(!amtVal||parseFloat(amtVal)<=0){alert('引落金額を入力してください');return;}
+  const amount=parseFloat(amtVal);
+  // paySchedulesにも記録（履歴表示用）
   if(!card.paySchedules)card.paySchedules=[];
   const schedKey=`${cardY}-${String(cardM+1).padStart(2,'0')}`;
   const idx=card.paySchedules.findIndex(s=>s.monthKey===schedKey);
-  const entry={monthKey:schedKey,payDate:dateVal,payAmount:parseFloat(amtVal),done:false};
+  const entry={monthKey:schedKey,payDate:dateVal,payAmount:amount,done:false};
   if(idx>=0)card.paySchedules[idx]=entry;
   else card.paySchedules.push(entry);
-  // 後方互換のためnextPayDate/nextPayAmountも更新
-  card.nextPayDate=dateVal;card.nextPayAmount=parseFloat(amtVal);
-  saveState();renderCardSummary();renderHome();
-  alert(`${dateVal} に ${fmt(card.nextPayAmount)} の引落予定を登録しました`);
+  // 引落チェックに使うのはこちら（確実に動く）
+  card.nextPayDate=dateVal;
+  card.nextPayAmount=amount;
+  saveState();
+  renderCardSummary();
+  renderHome();
+  alert(`${dateVal} に ${fmt(amount)} の引落予定を登録しました。\n当日アプリを開くと自動で処理されます。`);
+}
+
+function manualExecutePayment(cardId){
+  const card=byId(cardId);if(!card)return;
+  const linked=card.linkedAssetId?byId(card.linkedAssetId):null;
+  if(!linked){alert('引落口座が設定されていません');return;}
+  if(!card.nextPayAmount||card.nextPayAmount<=0){alert('引落金額が設定されていません');return;}
+  const amount=card.nextPayAmount;
+  const date=todayStr();
+  if(!confirm(`${linked.name}から ${fmt(amount)} を引き落とします。よろしいですか？`))return;
+  // 既に処理済みか確認
+  const already=S.transactions.some(t=>t.isCardPayment&&t.cardId===card.id&&t.date===date);
+  if(already){alert('本日すでに引落処理が完了しています');return;}
+  linked.balance-=amount;
+  S.transactions.push({
+    id:S.nextId++,
+    date:date,
+    type:'expense',
+    cat:'カード引落',
+    amount:amount,
+    assetId:linked.id,
+    cardId:card.id,
+    note:`${card.name}引落`,
+    isCardPayment:true
+  });
+  card.nextPayDate=null;
+  card.nextPayAmount=null;
+  saveState();
+  renderCardSummary();
+  renderAssets();
+  renderHome();
+  alert('引落処理が完了しました！');
 }
 
 function clearPayDate(cardId){
@@ -1032,42 +1071,37 @@ function checkAndProcessCardPayments(){
   const today=todayStr();
   let processed=false;
   S.assets.filter(a=>a.type==='credit').forEach(card=>{
-    if(!card.paySchedules||!card.paySchedules.length)return;
-    card.paySchedules.forEach(sched=>{
-      // 今日が引落予定日でない・金額なし・処理済みはスキップ
-      if(!sched.payDate||sched.payDate!==today)return;
-      if(sched.done)return;
-      if(!sched.payAmount||sched.payAmount<=0)return;
-      const linked=card.linkedAssetId?byId(card.linkedAssetId):null;
-      if(!linked){
-        console.warn(`カード${card.name}の引落口座が未設定`);return;
-      }
-      // 二重処理チェック（同日・同カード・同schedKey）
-      const already=S.transactions.some(t=>
-        t.isCardPayment&&t.cardId===card.id&&t.date===today&&t.schedKey===sched.monthKey
-      );
-      if(already){sched.done=true;return;}
-      // 引落実行
-      linked.balance-=sched.payAmount;
-      S.transactions.push({
-        id:S.nextId++,
-        date:today,
-        type:'expense',
-        cat:'カード引落',
-        amount:sched.payAmount,
-        assetId:linked.id,
-        cardId:card.id,
-        schedKey:sched.monthKey,
-        note:`${card.name}引落`,
-        isCardPayment:true
-      });
-      sched.done=true;
-      processed=true;
+    // nextPayDateが今日かつ未処理のものを実行
+    if(!card.nextPayDate||card.nextPayDate!==today)return;
+    if(!card.nextPayAmount||card.nextPayAmount<=0)return;
+    const linked=card.linkedAssetId?byId(card.linkedAssetId):null;
+    if(!linked)return;
+    // 同日同カードの引落が既にあるか確認
+    const already=S.transactions.some(t=>
+      t.isCardPayment&&t.cardId===card.id&&t.date===today
+    );
+    if(already)return;
+    // 引落実行
+    const amount=card.nextPayAmount;
+    linked.balance-=amount;
+    S.transactions.push({
+      id:S.nextId++,
+      date:today,
+      type:'expense',
+      cat:'カード引落',
+      amount:amount,
+      assetId:linked.id,
+      cardId:card.id,
+      note:`${card.name}引落`,
+      isCardPayment:true
     });
+    // 実行済みとしてリセット
+    card.nextPayDate=null;
+    card.nextPayAmount=null;
+    processed=true;
   });
   if(processed){
     saveState();
-    // 引落が実行された場合はホームを更新
     renderHome();
   }
 }
