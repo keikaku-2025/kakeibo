@@ -608,7 +608,29 @@ function cardPendingTotal(card){
   }).reduce((s,t)=>s+t.amount,0);
 }
 function cardMonthTotal(card,y,m){return S.transactions.filter(t=>{const ok=(t.assetId===card.id&&t.type==='expense')||(t.chargeCardId===card.id&&t.type==='charge');if(!ok)return false;const d=new Date(t.date);return d.getFullYear()===y&&d.getMonth()===m&&d.getDate()<=card.closeDay;}).reduce((s,t)=>s+t.amount,0);}
-function calcBankBalanceAt(bank,targetY,targetM){let bal=bank.balance;const now=new Date();let y=now.getFullYear(),m=now.getMonth();while(y>targetY||(y===targetY&&m>targetM)){S.transactions.filter(t=>{const d=new Date(t.date);return d.getFullYear()===y&&d.getMonth()===m;}).forEach(t=>{if(t.type==='income'&&t.assetId===bank.id)bal-=t.amount;if(t.type==='expense'&&t.assetId===bank.id)bal+=t.amount;if(t.type==='transfer'){if(t.assetId===bank.id)bal+=t.amount;if(t.toAssetId===bank.id)bal-=t.amount;}});m--;if(m<0){m=11;y--;}}return bal;}
+function calcBankBalanceAt(bank,targetY,targetM){
+  let bal=bank.balance;
+  const now=new Date();
+  let y=now.getFullYear(),m=now.getMonth();
+  while(y>targetY||(y===targetY&&m>targetM)){
+    S.transactions.filter(t=>{
+      const d=new Date(t.date);
+      return d.getFullYear()===y&&d.getMonth()===m;
+    }).forEach(t=>{
+      // 収入（カード引落以外）
+      if(t.type==='income'&&t.assetId===bank.id&&!t.isCardPayment)bal-=t.amount;
+      // 支出（カード引落含む：bank.balanceに両方反映済みのため）
+      if(t.type==='expense'&&t.assetId===bank.id)bal+=t.amount;
+      // 振替
+      if(t.type==='transfer'){
+        if(t.assetId===bank.id)bal+=t.amount;
+        if(t.toAssetId===bank.id)bal-=t.amount;
+      }
+    });
+    m--;if(m<0){m=11;y--;}
+  }
+  return bal;
+}
 function getMonthRange(count){const months=[];for(let i=count-1;i>=0;i--){let mo=curM-i-(graphOffset*count),yr=curY;while(mo<0){mo+=12;yr--;}while(mo>11){mo-=12;yr++;}months.push({label:yr+'/'+(mo+1),y:yr,m:mo});}return months;}
 
 // ========== NAVIGATION ==========
