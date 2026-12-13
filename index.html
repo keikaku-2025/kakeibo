@@ -96,6 +96,13 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 .stmt-foot{display:flex;justify-content:space-between;font-size:11px;opacity:.75;margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,.2);}
 .stmt-block{background:#fff;border:1px solid var(--border);border-radius:12px;padding:12px;margin-top:10px;}
 .stmt-period{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;font-size:13px;margin-bottom:6px;padding-bottom:8px;border-bottom:1px solid var(--border);}
+.stmt-period{cursor:pointer;margin-bottom:0;border-bottom:none;padding-bottom:0;align-items:center;}.stmt-period.open{margin-bottom:6px;padding-bottom:8px;border-bottom:1px solid var(--border);}.stmt-chev{color:var(--muted);font-size:16px;}
+.bg-card{background:#fff;border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:12px;}
+.bg-lbl{font-size:11px;color:var(--muted);}.bg-big{font-size:26px;font-weight:700;margin-top:2px;}
+.bg-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border);}
+.bg-val{font-size:16px;font-weight:700;margin-top:2px;}.bg-pct{font-size:12px;font-weight:600;}
+.bg-rows{margin-top:12px;padding-top:10px;border-top:1px solid var(--border);}.bg-row{display:flex;justify-content:space-between;font-size:13px;padding:3px 0;}
+.bg-msg{display:flex;gap:8px;align-items:flex-start;margin-top:12px;padding:10px 12px;background:#F4F5F8;border-radius:10px;font-size:13px;color:#1F2A44;line-height:1.5;}.bg-msg i{font-size:18px;color:var(--blue);margin-top:1px;}
 .stmt-pay{font-size:12px;color:var(--muted);text-align:right;white-space:nowrap;}
 .stmt-pay b{display:block;font-size:15px;color:#1F2A44;}
 .stmt-badge{font-size:10px;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600;}
@@ -339,6 +346,7 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
         <div class="chart-wrap" style="height:210px;"><canvas id="bankChart"></canvas></div>
         <div class="sec-title">銀行合算 残高推移</div>
         <div class="chart-wrap" style="height:180px;"><canvas id="bankTotalChart"></canvas></div>
+        <div id="bank-growth"></div>
       </div>
       <div id="gt-asset" style="display:none;">
         <div class="month-nav" style="margin-bottom:6px;"><button onclick="chMonth(-1)">‹</button><span class="month-label" id="ga-mlabel"></span><button onclick="chMonth(1)">›</button></div>
@@ -1057,7 +1065,8 @@ function renderCardSummary(){
 
 
 // ========== カード別 明細 ==========
-const stmtCount={};
+const stmtCount={},stmtOpen={};
+function toggleStmt(k){stmtOpen[k]=!stmtOpen[k];renderStatements();}
 function ymd(y,m,d){return `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;}
 function clampDay(y,m,d){return Math.min(d,new Date(y,m+1,0).getDate());}
 function normYM(y,m){while(m>11){m-=12;y++;}while(m<0){m+=12;y--;}return [y,m];}
@@ -1114,11 +1123,13 @@ function renderStatements(){
     const body=sts.map(s=>{
       const state=s.paid?'<span class="stmt-badge paid">支払済</span>':s.closed?'<span class="stmt-badge fixed">確定</span>':'<span class="stmt-badge open">利用中</span>';
       const diff=s.registered!=null&&s.registered!==s.total?`<div class="stmt-note">請求額 ${fmt(s.registered)}（家計簿の合計 ${fmt(s.total)}）</div>`:'';
+      const k=card.id+'_'+s.key;
+      if(stmtOpen[k]===undefined)stmtOpen[k]=!s.closed;
+      const open=stmtOpen[k];
       return `<div class="stmt-block">
-        <div class="stmt-period"><div><b>${md(s.startStr)}〜${md(s.endStr)}</b>のご利用分 ${state}</div>
+        <div class="stmt-period${open?' open':''}" onclick="toggleStmt('${k}')"><i class="ti ti-chevron-${open?'down':'right'} stmt-chev"></i><div style="flex:1;"><b>${md(s.startStr)}〜${md(s.endStr)}</b>のご利用分 ${state}</div>
           <div class="stmt-pay">${md(s.payDate)}払い　<b>${fmt(s.registered!=null?s.registered:s.total)}</b></div></div>
-        ${diff}
-        ${s.items.length?s.items.map(t=>`<div class="stmt-item"><span class="d">${md(t.date)}</span><span class="n">${t.note||t.cat||'利用'}${t.type==='charge'?'<span class="stmt-tag">チャージ</span>':''}</span><span class="a">${fmt(t.amount)}</span></div>`).join(''):'<div class="stmt-empty">利用なし</div>'}
+        ${open?diff+(s.items.length?s.items.map(t=>`<div class="stmt-item"><span class="d">${md(t.date)}</span><span class="n">${t.note||t.cat||'利用'}${t.type==='charge'?'<span class="stmt-tag">チャージ</span>':''}</span><span class="a">${fmt(t.amount)}</span></div>`).join(''):'<div class="stmt-empty">利用なし</div>'):''}
       </div>`;
     }).join('');
     return `<div class="stmt-card">${head}${body}<button class="stmt-more" onclick="stmtCount[${card.id}]=(stmtCount[${card.id}]||4)+3;renderStatements()">さらに過去の明細を見る</button></div>`;
@@ -1525,6 +1536,7 @@ function renderBankChart(){
   document.getElementById('bank-legend').innerHTML=banks.length
     ?banks.map((b,i)=>`<span class="legend-item"><span class="legend-dot" style="background:${BANK_COLORS[i%BANK_COLORS.length]}"></span>${b.name}</span>`).join('')
     :'<span style="font-size:12px;color:var(--muted);">銀行口座が登録されていません</span>';
+  renderBankGrowth(banks);
   if(bankChart)bankChart.destroy();
   if(!banks.length){if(bankTotalChart)bankTotalChart.destroy();return;}
   // 個別グラフ
@@ -1555,6 +1567,37 @@ function renderBankChart(){
     options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
       scales:{y:{ticks:{callback:v=>'¥'+Math.round(v).toLocaleString('ja-JP')}}}}
   });
+}
+function renderBankGrowth(banks){
+  const el=document.getElementById('bank-growth');
+  if(!banks.length){el.innerHTML='';return;}
+  const now=new Date(),y=now.getFullYear(),m=now.getMonth();
+  const at=(k)=>{const [yy,mm]=normYM(y,m-k);return banks.reduce((s,b)=>s+calcBankBalanceAt(b,yy,mm),0);};
+  const cur=at(0),p1=at(1),p3=at(3);
+  const pct=(a,b)=>b>0?(a-b)/b*100:null;
+  const sgn=v=>(v>=0?'+':'−')+fmt(Math.abs(v));
+  const col=v=>v>0?'var(--blue)':v<0?'var(--red)':'var(--muted)';
+  const pf=v=>v==null?'':(v>=0?'+':'−')+Math.abs(v).toFixed(1)+'%';
+  const d1=cur-p1,r1=pct(cur,p1),d3=cur-p3,r3=pct(cur,p3);
+  let icon='ti-trending-up',msg;
+  const r=r1==null?(d1>0?99:d1<0?-99:0):r1;
+  if(r>=10)msg='先月から大きく増えています。この調子でいきましょう。';
+  else if(r>=5)msg='しっかり増やせています。積み重ねが効いています。';
+  else if(r>=1)msg='着実にプラスです。コツコツが一番強いです。';
+  else if(r>-1){icon='ti-minus';msg='ほぼ横ばいです。守れているのも立派です。';}
+  else if(r>-5){icon='ti-trending-down';msg='少し減りましたが、誤差の範囲です。来月また積み上げましょう。';}
+  else{icon='ti-trending-down';msg='今月は大きめの出費があったようです。気にしすぎず、来月で取り戻しましょう。';}
+  const rows=banks.map(b=>{const dd=b.balance-calcBankBalanceAt(b,...normYM(y,m-1));return `<div class="bg-row"><span>${b.name}</span><span style="color:${col(dd)};font-weight:600;">${sgn(dd)}</span></div>`;}).join('');
+  el.innerHTML=`<div class="sec-title">先月末からの増減</div>
+  <div class="bg-card">
+    <div class="bg-main"><div class="bg-lbl">現在の銀行合算</div><div class="bg-big">${fmt(cur)}</div></div>
+    <div class="bg-grid">
+      <div><div class="bg-lbl">先月末比</div><div class="bg-val" style="color:${col(d1)}">${sgn(d1)}</div><div class="bg-pct" style="color:${col(d1)}">${pf(r1)}</div></div>
+      <div><div class="bg-lbl">3ヶ月前比</div><div class="bg-val" style="color:${col(d3)}">${sgn(d3)}</div><div class="bg-pct" style="color:${col(d3)}">${pf(r3)}</div></div>
+    </div>
+    ${banks.length>1?`<div class="bg-rows">${rows}</div>`:''}
+    <div class="bg-msg"><i class="ti ${icon}"></i><span>${msg}</span></div>
+  </div>`;
 }
 function renderAssetSummary(){
   document.getElementById('ga-mlabel').textContent=curY+'年'+(curM+1)+'月';
